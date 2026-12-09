@@ -1,0 +1,136 @@
+@baseUrl = https://localhost:5001
+@token = replace-with-admin-token
+@cycleId = replace-with-cycle-id
+@contractLineId = replace-with-contract-line-id
+@distributionId = replace-with-distribution-id
+@expenseId = replace-with-expense-id
+@allocationId = replace-with-allocation-id
+@companyId = replace-with-company-id
+
+### Read company cash policy
+GET {{baseUrl}}/api/companies/{{companyId}}/cash-policy
+Authorization: Bearer {{token}}
+
+### Configure balance carry-forward and cycle-generation start
+PUT {{baseUrl}}/api/companies/{{companyId}}/cash-policy
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "carryForwardBalance": false,
+  "cycleGenerationStartCompetence": "2026-12-01"
+}
+
+### List cycles for a competence
+GET {{baseUrl}}/api/financial-cycles?competence=2026-12-01&companyId={{companyId}}
+Authorization: Bearer {{token}}
+
+### Read a cycle
+GET {{baseUrl}}/api/financial-cycles/{{cycleId}}
+Authorization: Bearer {{token}}
+
+### Read a cycle that does not exist (expected 404)
+GET {{baseUrl}}/api/financial-cycles/00000000-0000-0000-0000-000000000000
+Authorization: Bearer {{token}}
+
+### Enter a line input
+PUT {{baseUrl}}/api/financial-cycles/{{cycleId}}/lines/{{contractLineId}}/input
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "hours": 201,
+  "justification": "Horas informadas para a competência."
+}
+
+### Adjust a distribution
+PATCH {{baseUrl}}/api/financial-cycles/{{cycleId}}/distributions/{{distributionId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "adjustedAmount": 1000,
+  "justification": "Ajuste conferido com o comprovante."
+}
+
+### Confirm cycle review
+POST {{baseUrl}}/api/financial-cycles/{{cycleId}}/confirm
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "justification": "Revisão de regras e valores concluída."
+}
+
+### Register a partial distribution payment
+POST {{baseUrl}}/api/financial-cycles/{{cycleId}}/distributions/{{distributionId}}/payments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "requestId": "e6a51037-d2d8-4e31-b9da-87303c34ea60",
+  "amount": 500,
+  "paidOn": "2026-12-15",
+  "notes": "Primeira parcela."
+}
+
+### Allocate a direct expense to a cycle
+POST {{baseUrl}}/api/financial-cycles/{{cycleId}}/expense-allocations
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "expenseId": "{{expenseId}}",
+  "allocationType": "Direct",
+  "justification": "Despesa vinculada ao ciclo conforme configuração."
+}
+
+### Allocate a percentage of an expense to a cycle
+POST {{baseUrl}}/api/financial-cycles/{{cycleId}}/expense-allocations
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "expenseId": "{{expenseId}}",
+  "allocationType": "Percentage",
+  "inputValue": 50,
+  "justification": "Rateio de metade da despesa para este ciclo."
+}
+
+### Remove a cycle expense allocation
+DELETE {{baseUrl}}/api/financial-cycles/{{cycleId}}/expense-allocations/{{allocationId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "justification": "Rateio removido após revisão."
+}
+
+### Complete a cycle
+POST {{baseUrl}}/api/financial-cycles/{{cycleId}}/complete
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "confirmDeficit": false,
+  "justification": "Recebimentos e pagamentos obrigatórios foram conferidos."
+}
+
+### Reopen a completed cycle
+POST {{baseUrl}}/api/financial-cycles/{{cycleId}}/reopen
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "justification": "Reabertura autorizada para corrigir o lançamento."
+}
+
+### Generate cycles for a competence
+POST {{baseUrl}}/api/financial-cycles/generate
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "year": 2026,
+  "month": 12
+}

@@ -1,0 +1,6 @@
+@FlowFinance.Api_HostAddress = http://localhost:5265
+
+GET {{FlowFinance.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

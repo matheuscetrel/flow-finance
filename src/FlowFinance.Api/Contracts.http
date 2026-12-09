@@ -1,0 +1,72 @@
+@baseUrl = http://localhost:5265
+@token = replace-with-admin-token
+@companyId = replace-with-company-guid
+@clientId = replace-with-client-guid
+@contractId = replace-with-contract-guid
+@lineId = replace-with-line-guid
+
+### List contracts
+GET {{baseUrl}}/api/contracts?companyId={{companyId}}
+Authorization: Bearer {{token}}
+
+### Get a contract
+GET {{baseUrl}}/api/contracts/{{contractId}}
+Authorization: Bearer {{token}}
+
+### Create a contract using the fifth business day
+POST {{baseUrl}}/api/contracts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "companyId": "{{companyId}}",
+  "clientId": "{{clientId}}",
+  "name": "Serviços mensais",
+  "reference": "CONTR-2026-01",
+  "effectiveFrom": "2026-12-01",
+  "status": "Active",
+  "receiptRuleType": "NthBusinessDay",
+  "receiptBusinessDayNumber": 5
+}
+
+### Suspend or end a contract
+PUT {{baseUrl}}/api/contracts/{{contractId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Serviços mensais",
+  "reference": "CONTR-2026-01",
+  "status": "Suspended",
+  "effectiveTo": "2026-12-31"
+}
+
+### Add a fixed contract line
+POST {{baseUrl}}/api/contracts/{{contractId}}/lines
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Serviço mensal",
+  "amountType": "Fixed",
+  "effectiveFrom": "2026-12-01",
+  "fixedAmount": 14000.00,
+  "active": true
+}
+
+### Get a contract line
+GET {{baseUrl}}/api/contracts/{{contractId}}/lines/{{lineId}}
+Authorization: Bearer {{token}}
+
+### Change a contract line
+PUT {{baseUrl}}/api/contracts/{{contractId}}/lines/{{lineId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Serviço mensal atualizado",
+  "amountType": "Fixed",
+  "effectiveFrom": "2027-01-01",
+  "fixedAmount": 14500.00,
+  "active": true
+}

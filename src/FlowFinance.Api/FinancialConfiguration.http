@@ -1,0 +1,74 @@
+@baseUrl = http://localhost:5265
+@token = replace-with-admin-token
+@contractId = replace-with-contract-guid
+@lineId = replace-with-contract-line-guid
+@beneficiaryId = replace-with-beneficiary-guid
+@ruleId = replace-with-rule-guid
+
+### List beneficiaries
+GET {{baseUrl}}/api/beneficiaries
+Authorization: Bearer {{token}}
+
+### Create a beneficiary
+POST {{baseUrl}}/api/beneficiaries
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Beneficiário de desenvolvimento",
+  "type": "Professional"
+}
+
+### Read a beneficiary
+GET {{baseUrl}}/api/beneficiaries/{{beneficiaryId}}
+Authorization: Bearer {{token}}
+
+### Update a beneficiary
+PUT {{baseUrl}}/api/beneficiaries/{{beneficiaryId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Beneficiário atualizado",
+  "active": true
+}
+
+### List distribution rules on a contract line
+GET {{baseUrl}}/api/contracts/{{contractId}}/lines/{{lineId}}/distribution-rules
+Authorization: Bearer {{token}}
+
+### Create a configured fixed distribution rule
+POST {{baseUrl}}/api/contracts/{{contractId}}/lines/{{lineId}}/distribution-rules
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "beneficiaryId": "{{beneficiaryId}}",
+  "name": "Valor fixo",
+  "baseType": "FixedAmount",
+  "configurationStatus": "Configured",
+  "formula": {
+    "operator": "BaseReference",
+    "baseName": "fixedAmount"
+  },
+  "parameters": {
+    "fixedAmount": 900.00
+  },
+  "onlyWhenGrossIsPositive": true,
+  "calculationOrder": 2,
+  "paymentDateType": "CycleReceiptDate",
+  "effectiveFrom": "2026-12-01"
+}
+
+### Read a distribution rule
+GET {{baseUrl}}/api/distribution-rules/{{ruleId}}
+Authorization: Bearer {{token}}
+
+### End a rule version without deleting it
+PUT {{baseUrl}}/api/distribution-rules/{{ruleId}}/effective-to
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "effectiveTo": "2026-12-31"
+}

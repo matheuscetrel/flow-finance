@@ -1,0 +1,5 @@
+html { min-width: 320px; min-height: 100%; background: #f4f6f3; }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
+body, button, input, select, textarea { font-family: Inter, "Segoe UI", Arial, sans-serif; }
+button { -webkit-tap-highlight-color: transparent; }
+::selection { background: #d7eae0; color: #123f37; }
