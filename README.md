@@ -85,3 +85,11 @@ npm run build
 ```
 
 O SQLite principal fica em `src/FlowFinance.Api/flowfinance.db`; não remova esse arquivo se quiser preservar os dados locais.
+
+## Primeiro acesso
+
+- Uma conta nova recebe uma senha inicial pela configuração do ambiente, fora do Git.
+- O primeiro login com essa senha mostra a tela de troca e não emite token de acesso.
+- Escolha uma senha diferente, com pelo menos 16 caracteres e até 72 bytes. Após salvar, a senha inicial deixa de funcionar.
+- A migration não obriga contas já existentes a trocar a senha. Ela preserva os logins atuais.
+- SQLite e SQL Server têm migrations separadas, aplicadas pelo backend ao iniciar.

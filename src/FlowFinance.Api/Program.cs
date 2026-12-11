@@ -1,5 +1,7 @@
 using System.Text;
 using System.Globalization;
+using System.Security.Claims;
+using System.Threading.RateLimiting;
 using FlowFinance.Api.Data;
 using FlowFinance.Api.Domain;
 using FlowFinance.Api.Services;
@@ -51,7 +53,35 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                if (!Guid.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
+                {
+                    context.Fail("Sessão inválida.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<FlowFinanceDbContext>();
+                if (!await db.Users.AnyAsync(x => x.Id == userId && x.Active && !x.MustChangePassword,
+                    context.HttpContext.RequestAborted))
+                    context.Fail("Sessão não autorizada.");
+            }
+        };
     });
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("Authentication", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 15,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+});
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
@@ -225,6 +255,7 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 if (app.Environment.IsDevelopment())
     app.UseCors("Frontend");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

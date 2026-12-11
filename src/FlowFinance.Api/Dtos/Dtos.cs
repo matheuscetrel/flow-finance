@@ -12,7 +12,12 @@ public record LoginRequest(
     [Required, EmailAddress] string Email,
     [Required] string Password);
 
-public record LoginResponse(string Token, string Name, string Email, string Role);
+public record LoginResponse(string? Token, string Name, string Email, string Role, bool MustChangePassword);
+
+public record ChangeInitialPasswordRequest(
+    [Required, EmailAddress, MaxLength(160)] string Email,
+    [Required, MaxLength(72)] string CurrentPassword,
+    [Required, MaxLength(72)] string NewPassword);
 
 public record PartyRequest(
     [Required, MinLength(2), MaxLength(160), RegularExpression(@".*\S.*")] string Name,
