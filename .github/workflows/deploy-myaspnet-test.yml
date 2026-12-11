@@ -118,19 +118,31 @@ jobs:
       - name: Confirmar commit, frontend e API por HTTPS
         run: |
           $base = 'https://mbflowfinance-001-site1.etempurl.com'
-          for ($i = 0; $i -lt 15; $i++) {
-            try {
-              $version = Invoke-WebRequest -Uri "$base/deploy-version.txt?commit=$env:GITHUB_SHA" -TimeoutSec 15 -SkipHttpErrorCheck -MaximumRedirection 0
-              $home = Invoke-WebRequest -Uri "$base/" -TimeoutSec 15 -SkipHttpErrorCheck -MaximumRedirection 0
-              $api = Invoke-WebRequest -Uri "$base/api/companies" -TimeoutSec 15 -SkipHttpErrorCheck -MaximumRedirection 0
-              if ($version.StatusCode -eq 200 -and $version.Content.Trim() -eq $env:GITHUB_SHA -and
-                  $home.StatusCode -eq 200 -and $home.Content -match '/assets/[^"]+\.js' -and $api.StatusCode -eq 401) {
-                'Commit confirmado; interface HTTPS 200 e API protegida 401.'
-                exit 0
-              }
-            } catch {
-              # O IIS pode estar iniciando o aplicativo e aplicando migrations.
+          $probe = Join-Path $env:RUNNER_TEMP 'mbflowfinance-http-check'
+          New-Item -ItemType Directory -Path $probe -Force | Out-Null
+
+          function Get-Probe($path, $file, $i) {
+            $target = Join-Path $probe $file
+            if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target }
+            $url = "$base${path}?deploy_check=$env:GITHUB_SHA-$i"
+            $code = & curl.exe --silent --show-error --connect-timeout 8 --max-time 12 --header 'Cache-Control: no-cache' --output $target --write-out '%{http_code}' $url
+            $transportCode = $LASTEXITCODE
+            $body = if (Test-Path -LiteralPath $target) { [IO.File]::ReadAllText($target) } else { '' }
+            [pscustomobject]@{ Code = [string]$code; Body = [string]$body; Transport = $transportCode }
+          }
+
+          for ($i = 1; $i -le 12; $i++) {
+            $version = Get-Probe '/deploy-version.txt' 'version.txt' $i
+            $pageResult = Get-Probe '/' 'home.html' $i
+            $api = Get-Probe '/api/companies' 'api.txt' $i
+            $versionOk = $version.Code -eq '200' -and $version.Body.Trim() -ceq $env:GITHUB_SHA
+            $homeOk = $pageResult.Code -eq '200' -and $pageResult.Body -match '/assets/[^"]+\.js'
+            $apiOk = $api.Code -eq '401'
+            Write-Host "Verificacao ${i}: versao HTTP $($version.Code) / commit $versionOk; site HTTP $($pageResult.Code) / frontend $homeOk; API HTTP $($api.Code)."
+            if ($versionOk -and $homeOk -and $apiOk -and 0 -eq ($version.Transport + $pageResult.Transport + $api.Transport)) {
+              'Commit confirmado; interface HTTPS 200 e API protegida 401.'
+              exit 0
             }
             Start-Sleep -Seconds 8
           }
-          throw 'O deploy terminou, mas o commit ainda não foi confirmado no site. Verifique o IIS.'
+          throw 'O deploy terminou, mas a verificacao HTTPS do GitHub nao confirmou o site.'
