@@ -8,4 +8,5 @@ public class AppUser
     public required string PasswordHash { get; set; }
     public required string Role { get; set; }
     public bool Active { get; set; } = true;
+    public bool MustChangePassword { get; set; } = true;
 }

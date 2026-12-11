@@ -106,6 +106,9 @@ function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState('')
+  const [mustChangePassword, setMustChangePassword] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [isLoggingIn, setIsLoggingIn] = useState(false)
   const [page, setPage] = useState<Page>('dashboard')
   const [companies, setCompanies] = useState<Company[]>([])
@@ -130,6 +133,10 @@ function App() {
     localStorage.removeItem('flowfinance.token')
     setToken('')
     setCompanies([])
+    setPassword('')
+    setMustChangePassword(false)
+    setNewPassword('')
+    setConfirmPassword('')
   }, [])
 
   const handleUnauthorized = useCallback(() => {
@@ -177,19 +184,72 @@ function App() {
     }
   }, [])
 
+  function storeSession(sessionToken: string) {
+    localStorage.setItem('flowfinance.token', sessionToken)
+    setToken(sessionToken)
+    setPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setMustChangePassword(false)
+  }
+
+  function cancelPasswordChange() {
+    setMustChangePassword(false)
+    setPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setLoginError('')
+  }
+
   async function handleLogin(event: FormEvent) {
     event.preventDefault()
     setLoginError('')
     setIsLoggingIn(true)
     try {
-      const data = await apiRequest<{ token: string }>('/api/auth/login', '', {
+      const data = await apiRequest<{ token: string | null; mustChangePassword: boolean }>('/api/auth/login', '', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       })
-      localStorage.setItem('flowfinance.token', data.token)
-      setToken(data.token)
+      if (data.mustChangePassword) {
+        localStorage.removeItem('flowfinance.token')
+        setMustChangePassword(true)
+      } else if (data.token) {
+        storeSession(data.token)
+      } else {
+        setLoginError('Não foi possível iniciar a sessão. Tente novamente.')
+      }
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : 'Não foi possível conectar à API.')
+    } finally {
+      setIsLoggingIn(false)
+    }
+  }
+
+  async function handleInitialPasswordChange(event: FormEvent) {
+    event.preventDefault()
+    setLoginError('')
+    if (newPassword !== confirmPassword) {
+      setLoginError('As duas senhas precisam ser iguais.')
+      return
+    }
+    if ([...newPassword].length < 16 || new TextEncoder().encode(newPassword).length > 72) {
+      setLoginError('Use uma senha de pelo menos 16 caracteres e no máximo 72 bytes.')
+      return
+    }
+
+    setIsLoggingIn(true)
+    try {
+      const data = await apiRequest<{ token: string }>('/api/auth/change-initial-password', '', {
+        method: 'POST',
+        body: JSON.stringify({ email, currentPassword: password, newPassword }),
+      })
+      if (!data.token) throw new Error('Não foi possível iniciar a sessão. Entre novamente.')
+      storeSession(data.token)
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 409)) {
+        cancelPasswordChange()
+      }
+      setLoginError(error instanceof Error ? error.message : 'Não foi possível alterar a senha.')
     } finally {
       setIsLoggingIn(false)
     }
@@ -278,22 +338,52 @@ function App() {
             <div className="art-caption"><span>FINANÇAS COM CLAREZA</span><strong>Um só lugar.<br />Todo o controle.</strong></div>
           </div>
           <div className="login-content">
-            <p className="eyebrow">BEM-VINDO DE VOLTA</p>
-            <h1>Acesse sua conta</h1>
-            <p className="page-lead">Entre para acompanhar as finanças do grupo.</p>
-            <form onSubmit={handleLogin} className="login-form">
-              <label>E-mail
-                <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" autoComplete="username" required />
-              </label>
-              <label>Senha
-                <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required />
-              </label>
-              {!isOnline && <p className="alert alert-warning">Sem conexão com o servidor. O acesso exige internet.</p>}
-              {loginError && <p className="alert alert-error" role="alert">{loginError}</p>}
-              <button className="button button-primary button-full" type="submit" disabled={isLoggingIn || !isOnline}>
-                {isLoggingIn ? 'Entrando...' : 'Entrar no Flow Finance'}
-              </button>
-            </form>
+            <p className="eyebrow">{mustChangePassword ? 'PRIMEIRO ACESSO' : 'BEM-VINDO DE VOLTA'}</p>
+            {mustChangePassword ? (
+              <>
+                <h1>Crie sua nova senha</h1>
+                <p className="page-lead">Troque a senha inicial para acessar o sistema.</p>
+                <form onSubmit={handleInitialPasswordChange} className="login-form">
+                  <label>E-mail
+                    <input type="email" value={email} autoComplete="username" readOnly />
+                  </label>
+                  <label>Nova senha (16 caracteres ou mais)
+                    <input type="password" value={newPassword} autoComplete="new-password" disabled={isLoggingIn} required
+                      onChange={(event) => setNewPassword(event.target.value)} />
+                  </label>
+                  <label>Confirme a nova senha
+                    <input type="password" value={confirmPassword} autoComplete="new-password" disabled={isLoggingIn} required
+                      onChange={(event) => setConfirmPassword(event.target.value)} />
+                  </label>
+                  {!isOnline && <p className="alert alert-warning">Sem conexão com o servidor.</p>}
+                  {loginError && <p className="alert alert-error" role="alert">{loginError}</p>}
+                  <button className="button button-primary button-full" type="submit" disabled={isLoggingIn || !isOnline}>
+                    {isLoggingIn ? 'Salvando...' : 'Salvar senha e entrar'}
+                  </button>
+                  <button className="button button-full" type="button" onClick={cancelPasswordChange} disabled={isLoggingIn}>
+                    Voltar para o login
+                  </button>
+                </form>
+              </>
+            ) : (
+              <>
+                <h1>Acesse sua conta</h1>
+                <p className="page-lead">Entre para acompanhar as finanças do grupo.</p>
+                <form onSubmit={handleLogin} className="login-form">
+                  <label>E-mail
+                    <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" autoComplete="username" disabled={isLoggingIn} required />
+                  </label>
+                  <label>Senha
+                    <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" disabled={isLoggingIn} required />
+                  </label>
+                  {!isOnline && <p className="alert alert-warning">Sem conexão com o servidor. O acesso exige internet.</p>}
+                  {loginError && <p className="alert alert-error" role="alert">{loginError}</p>}
+                  <button className="button button-primary button-full" type="submit" disabled={isLoggingIn || !isOnline}>
+                    {isLoggingIn ? 'Entrando...' : 'Entrar no Flow Finance'}
+                  </button>
+                </form>
+              </>
+            )}
             <p className="login-footnote"><span className="secure-dot" /> Acesso privado e protegido</p>
           </div>
         </section>
