@@ -8,6 +8,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+#if HOSTED_PACKAGE
+if (!builder.Environment.IsProduction() ||
+    !string.Equals(builder.Configuration["Database:Provider"], "SqlServer", StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException("O pacote hospedado requer Production e Database:Provider=SqlServer.");
+#endif
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 var jwtKey = builder.Configuration["Jwt:Key"];
@@ -15,8 +20,23 @@ var jwtKey = builder.Configuration["Jwt:Key"];
 if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
     throw new InvalidOperationException("Configure Jwt:Key com pelo menos 32 bytes.");
 
-builder.Services.AddDbContext<FlowFinanceDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+var provider = builder.Configuration["Database:Provider"] ?? "Sqlite";
+if (provider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase))
+{
+    var connection = builder.Configuration.GetConnectionString("Default")
+        ?? throw new InvalidOperationException("Configure ConnectionStrings:Default.");
+    builder.Services.AddDbContext<SqlServerFinanceDbContext>(options => options.UseSqlServer(connection));
+    builder.Services.AddScoped<FlowFinanceDbContext>(sp => sp.GetRequiredService<SqlServerFinanceDbContext>());
+}
+else if (provider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddDbContext<FlowFinanceDbContext>(options =>
+        options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+}
+else
+{
+    throw new InvalidOperationException("Database:Provider deve ser Sqlite ou SqlServer.");
+}
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -61,13 +81,19 @@ using (var scope = app.Services.CreateScope())
 
     if (!await db.Users.AnyAsync())
     {
-        if (!app.Environment.IsDevelopment())
+        if (!app.Environment.IsDevelopment() && !builder.Configuration.GetValue<bool>("BootstrapAdmin:Enabled"))
             throw new InvalidOperationException("Cadastre um administrador antes de iniciar fora do ambiente Development.");
 
         var adminEmail = builder.Configuration["BootstrapAdmin:Email"];
         var adminPassword = builder.Configuration["BootstrapAdmin:Password"];
         if (string.IsNullOrWhiteSpace(adminEmail) || string.IsNullOrWhiteSpace(adminPassword))
             throw new InvalidOperationException("Configure BootstrapAdmin:Email e BootstrapAdmin:Password para criar o administrador local.");
+
+        if (!app.Environment.IsDevelopment() &&
+            (adminPassword.Length < 16 || Encoding.UTF8.GetByteCount(adminPassword) > 72 ||
+             !System.Net.Mail.MailAddress.TryCreate(adminEmail, out var address) ||
+             address.Address != adminEmail.Trim()))
+            throw new InvalidOperationException("Configure um e-mail válido e uma senha de 16 caracteres ou mais, até 72 bytes.");
 
         db.Users.Add(new AppUser
         {
@@ -79,6 +105,7 @@ using (var scope = app.Services.CreateScope())
         await db.SaveChangesAsync();
     }
 
+#if !HOSTED_PACKAGE
     if (app.Environment.IsDevelopment() && !await db.Companies.AnyAsync())
     {
         db.Companies.AddRange(
@@ -188,13 +215,19 @@ using (var scope = app.Services.CreateScope())
 
         await DevelopmentFinancialSeed.SeedAsync(db, performaitTransition, CancellationToken.None);
     }
+#endif
 }
 
 if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 
-app.UseCors("Frontend");
+app.UseDefaultFiles();
+app.UseStaticFiles();
+if (app.Environment.IsDevelopment())
+    app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapFallback("/api/{**path}", () => Results.NotFound());
+app.MapFallbackToFile("index.html");
 app.Run();

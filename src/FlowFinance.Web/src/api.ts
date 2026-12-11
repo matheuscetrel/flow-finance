@@ -397,7 +397,7 @@ export class ApiError extends Error {
   }
 }
 
-const API_URL = 'http://localhost:5265'
+const API_URL = import.meta.env.DEV ? 'http://localhost:5265' : ''
 
 export async function apiRequest<T>(
   path: string,

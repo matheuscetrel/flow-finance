@@ -16,3 +16,8 @@ coverage/
 .env.*
 !.env.example
 src/FlowFinance.Api/appsettings.Development.json
+
+/.tools/
+/dotnet-install.ps1
+/src/FlowFinance.Api/wwwroot/
+/artifacts/

@@ -1,0 +1,137 @@
+name: MB FLOW Finance - publicar teste
+
+on:
+  push:
+    branches:
+      - hosting/sqlserver-test
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mbflowfinance-myaspnet-test
+  cancel-in-progress: false
+
+jobs:
+  publish-test:
+    if: github.repository == 'matheuscetrel/flow-finance' && github.ref == 'refs/heads/hosting/sqlserver-test'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment:
+      name: teste-myaspnet
+      url: https://mbflowfinance-001-site1.etempurl.com/
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: .NET conforme global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Compilar React
+        working-directory: src/FlowFinance.Web
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Testar e empacotar API e frontend para IIS x86
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Select-String -LiteralPath 'src/FlowFinance.Api/Program.cs' -SimpleMatch 'UseSqlServer' -Quiet)) {
+            throw 'A branch ainda não contém a versão compatível com SQL Server.'
+          }
+          $webroot = 'src/FlowFinance.Api/wwwroot'
+          New-Item -ItemType Directory -Path $webroot -Force | Out-Null
+          Copy-Item -Path 'src/FlowFinance.Web/dist/*' -Destination $webroot -Recurse -Force
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath $webroot) 'deploy-version.txt'), $env:GITHUB_SHA)
+          dotnet test tests/FlowFinance.Api.Tests/FlowFinance.Api.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $publish = Join-Path $env:RUNNER_TEMP 'mbflowfinance-release'
+          dotnet publish src/FlowFinance.Api/FlowFinance.Api.csproj -c Release -r win-x86 --self-contained false -p:HostingPackage=true -o $publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($required in 'web.config', 'FlowFinance.Api.dll', 'wwwroot/index.html', 'wwwroot/deploy-version.txt') {
+            if (!(Test-Path -LiteralPath (Join-Path $publish $required) -PathType Leaf)) {
+              throw "Pacote IIS inválido: falta $required"
+            }
+          }
+          # A aplicação hospedada usa as variáveis do pool IIS, não configurações locais.
+          Get-ChildItem -LiteralPath $publish -File -Filter 'appsettings*.json' | Remove-Item
+          if (Get-ChildItem -LiteralPath $publish -Recurse -File | Where-Object {
+            $_.Name -match '\.(db|sqlite|sqlite3)(-(wal|shm|journal))?$|\.(pfx|publishsettings)$|^\.env($|\.)'
+          }) { throw 'Pacote contém arquivos locais ou sensíveis; nada publicado.' }
+
+      - name: Publicar apenas no MyASP.NET de teste
+        env:
+          MYASPNET_WEBDEPLOY_PASSWORD: ${{ secrets.MYASPNET_WEBDEPLOY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $password = $env:MYASPNET_WEBDEPLOY_PASSWORD
+          if ([string]::IsNullOrWhiteSpace($password)) {
+            throw 'Configure MYASPNET_WEBDEPLOY_PASSWORD como secret do ambiente teste-myaspnet.'
+          }
+          if ($password -notmatch '^[A-Za-z0-9!@#%_.+-]{16,64}$') {
+            throw 'Use a credencial forte e dedicada ao Web Deploy, sem caracteres de delimitador.'
+          }
+
+          $candidates = @(
+            "$env:ProgramFiles\IIS\Microsoft Web Deploy V3\msdeploy.exe"
+            "$([Environment]::GetFolderPath('ProgramFilesX86'))\IIS\Microsoft Web Deploy V3\msdeploy.exe"
+          )
+          $msdeploy = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$msdeploy) { throw 'O cliente Microsoft Web Deploy não foi encontrado no runner.' }
+
+          $site = 'mbflowfinance-001-site1'
+          $endpoint = 'https://win8152.site4now.net:8172/MsDeploy.axd?site=mbflowfinance-001-site1'
+          $publish = Join-Path $env:RUNNER_TEMP 'mbflowfinance-release'
+          $destination = "-dest:contentPath=$site,computerName=$endpoint,userName=mbflowfinance-001,password=$password,AuthType=Basic,includeAcls=False"
+          $arguments = @('-verb:sync', "-source:contentPath=`"$publish`",includeAcls=False", $destination,
+            '-enableRule:DoNotDeleteRule', '-enableRule:AppOffline', '-retryAttempts:3', '-retryInterval:5000')
+          $ErrorActionPreference = 'Continue'
+          $output = & $msdeploy @arguments 2>&1
+          $code = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          $arguments = $null
+          $destination = $null
+          $password = $null
+          if ($code -ne 0) {
+            $tags = [regex]::Matches(($output -join "`n"), '\bERROR_[A-Z0-9_]+\b') | ForEach-Object Value | Select-Object -Unique
+            throw "Web Deploy falhou (exit $code): $($tags -join ', ')."
+          }
+          'Web Deploy terminou sem excluir arquivos do site.'
+
+      - name: Confirmar commit, frontend e API por HTTPS
+        run: |
+          $base = 'https://mbflowfinance-001-site1.etempurl.com'
+          for ($i = 0; $i -lt 15; $i++) {
+            try {
+              $version = Invoke-WebRequest -Uri "$base/deploy-version.txt?commit=$env:GITHUB_SHA" -TimeoutSec 15 -SkipHttpErrorCheck -MaximumRedirection 0
+              $home = Invoke-WebRequest -Uri "$base/" -TimeoutSec 15 -SkipHttpErrorCheck -MaximumRedirection 0
+              $api = Invoke-WebRequest -Uri "$base/api/companies" -TimeoutSec 15 -SkipHttpErrorCheck -MaximumRedirection 0
+              if ($version.StatusCode -eq 200 -and $version.Content.Trim() -eq $env:GITHUB_SHA -and
+                  $home.StatusCode -eq 200 -and $home.Content -match '/assets/[^"]+\.js' -and $api.StatusCode -eq 401) {
+                'Commit confirmado; interface HTTPS 200 e API protegida 401.'
+                exit 0
+              }
+            } catch {
+              # O IIS pode estar iniciando o aplicativo e aplicando migrations.
+            }
+            Start-Sleep -Seconds 8
+          }
+          throw 'O deploy terminou, mas o commit ainda não foi confirmado no site. Verifique o IIS.'

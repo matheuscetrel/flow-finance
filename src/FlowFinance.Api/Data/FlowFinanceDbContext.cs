@@ -3,8 +3,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FlowFinance.Api.Data;
 
-public class FlowFinanceDbContext(DbContextOptions<FlowFinanceDbContext> options) : DbContext(options)
+public class FlowFinanceDbContext : DbContext
 {
+    public FlowFinanceDbContext(DbContextOptions<FlowFinanceDbContext> options) : base(options) { }
+    protected FlowFinanceDbContext(DbContextOptions options) : base(options) { }
+
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<Client> Clients => Set<Client>();
@@ -252,7 +255,7 @@ public class FlowFinanceDbContext(DbContextOptions<FlowFinanceDbContext> options
             entity.Property(x => x.Name).HasMaxLength(160).IsRequired();
             entity.Property(x => x.BaseType).HasConversion<string>().HasMaxLength(24);
             entity.Property(x => x.ConfigurationStatus).HasConversion<string>().HasMaxLength(20);
-            entity.Property(x => x.FormulaJson).HasColumnType("TEXT");
+            entity.Property(x => x.FormulaJson).HasColumnType(Database.IsSqlServer() ? "nvarchar(max)" : "TEXT");
             entity.Property(x => x.ParametersJson).IsRequired();
             entity.Property(x => x.PaymentDateType).HasConversion<string>().HasMaxLength(24);
             entity.HasIndex(x => new { x.ContractLineId, x.EffectiveFrom, x.EffectiveTo });
@@ -305,7 +308,7 @@ public class FlowFinanceDbContext(DbContextOptions<FlowFinanceDbContext> options
             entity.HasKey(x => x.Id);
             entity.Property(x => x.RuleNameSnapshot).HasMaxLength(160).IsRequired();
             entity.Property(x => x.ConfigurationStatus).HasConversion<string>().HasMaxLength(20);
-            entity.Property(x => x.FormulaSnapshotJson).HasColumnType("TEXT");
+            entity.Property(x => x.FormulaSnapshotJson).HasColumnType(Database.IsSqlServer() ? "nvarchar(max)" : "TEXT");
             entity.Property(x => x.BaseValuesSnapshotJson).IsRequired();
             entity.Property(x => x.ExpectedAmount).HasPrecision(18, 2);
             entity.Property(x => x.AdjustedAmount).HasPrecision(18, 2);
@@ -354,8 +357,8 @@ public class FlowFinanceDbContext(DbContextOptions<FlowFinanceDbContext> options
             entity.Property(x => x.ActorDisplayName).HasMaxLength(160).IsRequired();
             entity.Property(x => x.Action).HasMaxLength(60).IsRequired();
             entity.Property(x => x.Justification).HasMaxLength(1000);
-            entity.Property(x => x.BeforeSnapshotJson).HasColumnType("TEXT");
-            entity.Property(x => x.AfterSnapshotJson).HasColumnType("TEXT");
+            entity.Property(x => x.BeforeSnapshotJson).HasColumnType(Database.IsSqlServer() ? "nvarchar(max)" : "TEXT");
+            entity.Property(x => x.AfterSnapshotJson).HasColumnType(Database.IsSqlServer() ? "nvarchar(max)" : "TEXT");
             entity.HasIndex(x => new { x.FinancialCycleId, x.CreatedAt });
             entity.HasOne(x => x.FinancialCycle).WithMany(x => x.AuditEvents)
                 .HasForeignKey(x => x.FinancialCycleId).OnDelete(DeleteBehavior.Restrict);
