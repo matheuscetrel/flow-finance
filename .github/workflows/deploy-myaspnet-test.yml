@@ -62,7 +62,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $publish = Join-Path $env:RUNNER_TEMP 'mbflowfinance-release'
-          dotnet publish src/FlowFinance.Api/FlowFinance.Api.csproj -c Release -r win-x86 --self-contained false -p:HostingPackage=true -o $publish
+          dotnet publish src/FlowFinance.Api/FlowFinance.Api.csproj -c Release -r win-x86 --self-contained false -p:HostingPackage=true -p:UseAppHost=false -o $publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           foreach ($required in 'web.config', 'FlowFinance.Api.dll', 'wwwroot/index.html', 'wwwroot/deploy-version.txt') {
