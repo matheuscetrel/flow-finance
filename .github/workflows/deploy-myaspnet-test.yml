@@ -3,7 +3,7 @@ name: MB FLOW Finance - publicar teste
 on:
   push:
     branches:
-      - hosting/sqlserver-test
+      - homologacao
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   publish-test:
-    if: github.repository == 'matheuscetrel/flow-finance' && github.ref == 'refs/heads/hosting/sqlserver-test'
+    if: github.repository == 'matheuscetrel/flow-finance' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/homologacao'
     runs-on: windows-2025
     timeout-minutes: 30
     environment:
@@ -100,7 +100,7 @@ jobs:
           $endpoint = 'https://win8152.site4now.net:8172/MsDeploy.axd?site=mbflowfinance-001-site1'
           $publish = Join-Path $env:RUNNER_TEMP 'mbflowfinance-release'
           $destination = "-dest:contentPath=$site,computerName=$endpoint,userName=mbflowfinance-001,password=$password,AuthType=Basic,includeAcls=False"
-          $arguments = @('-verb:sync', "-source:contentPath=`"$publish`",includeAcls=False", $destination,
+          $arguments = @('-verb:sync', "-source:contentPath=$publish,includeAcls=False", $destination,
             '-enableRule:DoNotDeleteRule', '-enableRule:AppOffline', '-retryAttempts:3', '-retryInterval:5000')
           $ErrorActionPreference = 'Continue'
           $output = & $msdeploy @arguments 2>&1

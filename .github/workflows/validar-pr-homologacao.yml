@@ -1,0 +1,73 @@
+name: MB FLOW Finance - validar PR
+
+on:
+  pull_request:
+    branches:
+      - homologacao
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mbflowfinance-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validar-pr:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: .NET conforme global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Compilar React
+        working-directory: src/FlowFinance.Web
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Testar e empacotar API e frontend para IIS x86
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Select-String -LiteralPath 'src/FlowFinance.Api/Program.cs' -SimpleMatch 'UseSqlServer' -Quiet)) {
+            throw 'A branch ainda não contém a versão compatível com SQL Server.'
+          }
+          $webroot = 'src/FlowFinance.Api/wwwroot'
+          if (!(Test-Path -LiteralPath (Join-Path $webroot 'index.html') -PathType Leaf)) { throw 'O build do Vite não gerou wwwroot/index.html.' }
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath $webroot) 'deploy-version.txt'), $env:GITHUB_SHA)
+          dotnet test tests/FlowFinance.Api.Tests/FlowFinance.Api.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $publish = Join-Path $env:RUNNER_TEMP 'mbflowfinance-release'
+          dotnet publish src/FlowFinance.Api/FlowFinance.Api.csproj -c Release -r win-x86 --self-contained false -p:HostingPackage=true -o $publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($required in 'web.config', 'FlowFinance.Api.dll', 'wwwroot/index.html', 'wwwroot/deploy-version.txt') {
+            if (!(Test-Path -LiteralPath (Join-Path $publish $required) -PathType Leaf)) {
+              throw "Pacote IIS inválido: falta $required"
+            }
+          }
+          # A aplicação hospedada usa as variáveis do pool IIS, não configurações locais.
+          Get-ChildItem -LiteralPath $publish -File -Filter 'appsettings*.json' | Remove-Item
+          if (Get-ChildItem -LiteralPath $publish -Recurse -File | Where-Object {
+            $_.Name -match '\.(db|sqlite|sqlite3)(-(wal|shm|journal))?$|\.(pfx|publishsettings)$|^\.env($|\.)'
+          }) { throw 'Pacote contém arquivos locais ou sensíveis; nada publicado.' }
