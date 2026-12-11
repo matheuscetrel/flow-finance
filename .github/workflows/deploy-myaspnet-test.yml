@@ -56,8 +56,7 @@ jobs:
             throw 'A branch ainda não contém a versão compatível com SQL Server.'
           }
           $webroot = 'src/FlowFinance.Api/wwwroot'
-          New-Item -ItemType Directory -Path $webroot -Force | Out-Null
-          Copy-Item -Path 'src/FlowFinance.Web/dist/*' -Destination $webroot -Recurse -Force
+          if (!(Test-Path -LiteralPath (Join-Path $webroot 'index.html') -PathType Leaf)) { throw 'O build do Vite não gerou wwwroot/index.html.' }
           [IO.File]::WriteAllText((Join-Path (Resolve-Path -LiteralPath $webroot) 'deploy-version.txt'), $env:GITHUB_SHA)
           dotnet test tests/FlowFinance.Api.Tests/FlowFinance.Api.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
