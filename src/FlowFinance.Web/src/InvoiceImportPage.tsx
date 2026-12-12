@@ -6,6 +6,8 @@ import {
   apiBlobRequestWithSession,
   apiRequestWithSession,
   type Company,
+  type ClientContract,
+  type FinancialCycle,
   type InvoiceImport,
   type InvoiceImportSummary,
   type Party,
@@ -71,8 +73,31 @@ function parseBrazilianAmount(value?: string | null) {
   return Number.isFinite(parsed) ? parsed.toFixed(2) : ''
 }
 
+function parseClosingCompetence(text: string) {
+  const match = /compet(?:e|ê)ncia(?:\s+das\s+horas)?\s*:?\s*(\d{2})\/(\d{4})/i.exec(text)
+  return match ? `${match[2]}-${match[1]}-01` : ''
+}
+
+function parseClosingReceiptDate(text: string) {
+  const match = /pagamento\s*:?\s*(?:dia\s+\d+\s*[-–]\s*)?(\d{2})\/(\d{2})\/(\d{4})/i.exec(text)
+    ?? /condi(?:ç|c)ão\s+de\s+pagamento.*?(\d{2})\/(\d{2})\/(\d{4})/i.exec(text)
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : ''
+}
+
+function parseClosingAmount(text: string) {
+  const match = /total\s+do\s+pedido\s+[\d.]+,\d{2}\s+R?\$?\s*([\d.]+,\d{2})/i.exec(text)
+    ?? /valor\s+total\s*:?\s*R?\$?\s*([\d.]+,\d{2})/i.exec(text)
+  return parseBrazilianAmount(match?.[1])
+}
+
+function parseHoursForBeneficiary(text: string, name: string) {
+  const pattern = new RegExp(`${name}.*?(\\d{1,4},\\d{2})\\s+\\d{1,3},\\d{2}\\s+R?\\$`, 'gi')
+  return [...text.matchAll(pattern)].reduce((total, match) => total + Number.parseFloat(match[1].replace('.', '').replace(',', '.')), 0)
+}
+
 export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
   const [clients, setClients] = useState<Party[]>([])
+  const [contracts, setContracts] = useState<ClientContract[]>([])
   const [imports, setImports] = useState<InvoiceImportSummary[]>([])
   const [file, setFile] = useState<File | null>(null)
   const [filePreviewUrl, setFilePreviewUrl] = useState('')
@@ -84,19 +109,24 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [success, setSuccess] = useState('')
+  const [closingPreview, setClosingPreview] = useState<FinancialCycle | null>(null)
+  const [previewingClosing, setPreviewingClosing] = useState(false)
   const [showText, setShowText] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const closingPreviewRef = useRef<HTMLDivElement>(null)
 
   const loadImports = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [importList, clientList] = await Promise.all([
+      const [importList, clientList, contractList] = await Promise.all([
         apiRequestWithSession<InvoiceImportSummary[]>('/api/invoice-imports', token, onUnauthorized),
         apiRequestWithSession<Party[]>('/api/clients?active=true', token, onUnauthorized),
+        apiRequestWithSession<ClientContract[]>('/api/contracts', token, onUnauthorized),
       ])
       setImports(importList)
       setClients(clientList)
+      setContracts(contractList)
     } catch (requestError) {
       setError(friendlyError(requestError))
     } finally {
@@ -105,6 +135,10 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
   }, [onUnauthorized, token])
 
   useEffect(() => { void loadImports() }, [loadImports])
+
+  useEffect(() => {
+    if (closingPreview) closingPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [closingPreview])
 
   useEffect(() => {
     if (!file) {
@@ -144,19 +178,70 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
     setActiveImport(invoiceImport)
     const description = invoiceImport.suggestedServiceDescription ??
       findSuggestion(invoiceImport.extractedText, /(?:discrimina[cç][aã]o dos servi[cç]os|descri[cç][aã]o dos servi[cç]os)\s*:?\s*(.{2,200}?)(?=\s+(?:c[oó]digo|valor|ISS|tomador|prestador|reten[cç][aã]o)\b|$)/i)
+    const isPurchaseOrder = /pedido\s+de\s+compra|PCS[-\s]/i.test(invoiceImport.extractedText)
     const dateSuggestion = parseBrazilianDate(invoiceImport.suggestedIssueDate)
-    const amountSuggestion = parseBrazilianAmount(invoiceImport.suggestedGrossAmount)
+    const competenceSuggestion = isPurchaseOrder
+      ? parseClosingCompetence(invoiceImport.extractedText)
+      : dateSuggestion
+    const amountSuggestion = isPurchaseOrder
+      ? parseClosingAmount(invoiceImport.extractedText)
+      : parseBrazilianAmount(invoiceImport.suggestedGrossAmount)
     setDraft({
       ...blankDraft(companies.find((x) => x.active)?.id ?? ''),
       reference: invoiceImport.suggestedNumber ?? '',
       description,
-      competence: dateSuggestion || today(),
+      competence: competenceSuggestion || today(),
       issuedOn: dateSuggestion,
+      expectedReceiptDate: isPurchaseOrder ? parseClosingReceiptDate(invoiceImport.extractedText) || today() : today(),
       grossAmount: amountSuggestion,
       notes: '',
     })
     setSuccess('')
     setFormError('')
+  }
+
+  async function previewClosing() {
+    if (!activeImport) return
+    setPreviewingClosing(true)
+    setFormError('')
+    try {
+      const normalizedText = activeImport.extractedText.replace(/\s+/g, ' ')
+      const contract = contracts.find((item) => item.status === 'Active' && /cetrel/i.test(`${item.clientName} ${item.name}`))
+      if (!contract) throw new Error('Não encontrei um contrato ativo da Cetrel.')
+      const competence = new Date(`${draft.competence}T00:00:00`)
+      const schedule = contract.receiptSchedules.find((item) =>
+        item.effectiveFrom <= draft.competence && (!item.effectiveTo || item.effectiveTo >= draft.competence),
+      ) ?? contract.receiptSchedules[0]
+      if (!schedule) throw new Error('O contrato da Cetrel não possui regra de recebimento.')
+
+      const lineInputs = contract.lines.filter((line) => line.active && line.amountType === 'Hours').map((line) => {
+        const beneficiaryName = line.name.replace(/^linha\s+/i, '').trim()
+        const hours = parseHoursForBeneficiary(normalizedText, beneficiaryName)
+        if (hours <= 0) throw new Error(`Não consegui identificar as horas da linha ${line.name}.`)
+        return { contractLineId: line.id, hours, amount: null }
+      })
+
+      const result = await apiRequestWithSession<FinancialCycle>('/api/financial-cycles/draft/preview', token, onUnauthorized, {
+        method: 'POST',
+        body: JSON.stringify({
+          year: competence.getFullYear(),
+          month: competence.getMonth() + 1,
+          contractId: contract.id,
+          receiptScheduleId: schedule.id,
+          receivedAmount: Number(draft.grossAmount),
+          receivedOn: draft.expectedReceiptDate,
+          lineInputs,
+          payments: [],
+          notes: `Prévia gerada do documento ${draft.reference || activeImport.fileName}.`,
+        }),
+      })
+      setClosingPreview(result)
+      setSuccess('Prévia do fechamento da Cetrel gerada. Nada foi gravado no financeiro.')
+    } catch (requestError) {
+      setFormError(friendlyError(requestError))
+    } finally {
+      setPreviewingClosing(false)
+    }
   }
 
   async function uploadPdf(event: FormEvent) {
@@ -276,18 +361,24 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
   }
 
   const pendingImports = imports.filter((item) => item.status === 'Review')
+  const isClosingDocument = activeImport ? /pedido\s+de\s+compra|PCS[-\s]/i.test(activeImport.extractedText) : false
+  const importStage = closingPreview ? 3 : activeImport ? 2 : 1
 
   return (
     <>
       <header className="page-heading">
         <div>
           <p className="eyebrow">FINANCEIRO · DOCUMENTOS</p>
-          <h1>Importar NFS-e</h1>
+          <h1>Importar documento</h1>
           <p className="page-lead">O PDF é processado neste dispositivo. Revise os dados extraídos antes de criar a receita.</p>
         </div>
       </header>
       {error && <p className="alert alert-error" role="alert">{error}</p>}
       {success && <p className="alert alert-success" role="status">{success}</p>}
+
+      <nav className="import-flow-steps" aria-label="Etapas da importação">
+        {['Importar', 'Revisar', 'Prévia'].map((label, index) => <div className={`import-flow-step ${importStage === index + 1 ? 'active' : importStage > index + 1 ? 'done' : ''}`} key={label}><span>{importStage > index + 1 ? '✓' : index + 1}</span><strong>{label}</strong><small>{index === 0 ? 'Escolha o documento' : index === 1 ? 'Confira os dados extraídos' : 'Veja o impacto antes de gravar'}</small></div>)}
+      </nav>
 
       <div className="import-layout">
         <section className="panel import-panel">
@@ -304,6 +395,7 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
                 onChange={(event) => {
                   setFile(event.target.files?.[0] ?? null)
                   setActiveImport(null)
+                  setClosingPreview(null)
                   setError('')
                 }}
               />
@@ -317,7 +409,7 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
             </div>
             <p className="inline-hint">O texto é extraído localmente no navegador. PDFs digitalizados sem texto podem ser cadastrados manualmente após o envio seguro ao servidor.</p>
             <button type="submit" className="button button-primary import-submit" disabled={!file || processingPdf}>
-              {processingPdf ? 'Lendo PDF...' : 'Ler e revisar nota'}
+              {processingPdf ? 'Lendo documento...' : 'Ler e revisar documento'}
             </button>
           </form>
         </section>
@@ -364,6 +456,14 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
           {!activeImport.extractedText.trim() && (
             <p className="alert alert-warning">Não foi possível extrair texto desta nota. O PDF pode ser uma imagem digitalizada; preencha os dados manualmente.</p>
           )}
+          {isClosingDocument && (
+            <div className="closing-document-banner">
+              <span className="closing-document-icon" aria-hidden="true">↗</span>
+              <div><strong>Documento de fechamento identificado</strong><p>Este pedido será usado para calcular a prévia da Cetrel. Nenhuma receita ou movimentação de caixa será criada nesta etapa.</p></div>
+              <span className="status status-partial">Somente prévia</span>
+            </div>
+          )}
+          {isClosingDocument && <p className="closing-form-note">A prévia usa automaticamente o contrato ativo da Cetrel e a regra de recebimento cadastrada. Confira somente competência, valor e data prevista.</p>}
           <form onSubmit={confirmImport}>
             <div className="form-grid">
               <label>Empresa<select value={draft.companyId} onChange={(event) => setDraft({ ...draft, companyId: event.target.value })} required>
@@ -392,11 +492,28 @@ export function InvoiceImportPage({ token, companies, onUnauthorized }: Props) {
             {formError && <p className="alert alert-error" role="alert">{formError}</p>}
             <div className="review-submit">
               <span>Ao confirmar, a receita e o vínculo com o PDF serão salvos juntos.</span>
-              <button type="submit" className="button button-primary" disabled={saving}>
-                {saving ? 'Importando...' : 'Confirmar e criar receita'}
+              <button
+                type={isClosingDocument ? 'button' : 'submit'}
+                className="button button-primary"
+                disabled={saving || previewingClosing}
+                onClick={isClosingDocument ? () => void previewClosing() : undefined}
+              >
+                {isClosingDocument ? (previewingClosing ? 'Calculando prévia...' : 'Gerar prévia do fechamento') : saving ? 'Importando...' : 'Confirmar e criar receita'}
               </button>
             </div>
           </form>
+          {closingPreview && (
+            <div className="closing-preview-card" ref={closingPreviewRef}>
+              <div><p className="eyebrow">PRÉVIA DO FECHAMENTO</p><h3>{closingPreview.clientName} · {closingPreview.competence.slice(0, 7)}</h3></div>
+              <div className="closing-preview-summary">
+                <span>Previsto <strong>{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(closingPreview.expectedGrossAmount ?? 0)}</strong></span>
+                <span>Recebido <strong>{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(closingPreview.receivedAmount)}</strong></span>
+                <span>Sobra <strong>{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(closingPreview.ownerRemainder ?? 0)}</strong></span>
+              </div>
+              {closingPreview.pendingItems.length > 0 && <p className="alert alert-warning">Pendências: {closingPreview.pendingItems.join(' ')}</p>}
+              <p className="inline-hint">Prévia calculada em modo transacional. O ciclo ainda não foi aprovado nem lançado no caixa.</p>
+            </div>
+          )}
         </section>
       )}
     </>
