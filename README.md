@@ -59,6 +59,17 @@ Na tela **Pagamentos antigos**, selecione o mês pela data efetiva e revise cada
 
 O seed de desenvolvimento cria Performait (5º dia útil), Cetrel (dia 15) e Opilium (último dia do mês), além das linhas e regras parametrizadas. A competência de transição da Performait é configurada em `FinancialSeed:PerformaitTransitionCompetence` no `appsettings.Development.json`; o valor inicial confirmado é `2026-12-01`. Até a competência anterior, Junior (R$ 900) e João (R$ 3.700) permanecem vigentes; a partir da transição, Layon (R$ 900) e Everton (R$ 2.000) substituem essas regras.
 
+#### Sincronizar os dados-base na homologação
+
+O seed financeiro também pode ser executado na homologação, de forma idempotente, para criar empresas, clientes, contratos, linhas, beneficiários e regras que ainda não existirem. No ambiente da aplicação, configure temporariamente:
+
+```text
+FinancialSeed__Enabled=true
+FinancialSeed__PerformaitTransitionCompetence=2026-12-01
+```
+
+Reinicie a aplicação para aplicar migrations e o seed. Depois de confirmar que os fechamentos estão disponíveis, remova ou defina `FinancialSeed__Enabled=false` e reinicie novamente. O seed não é uma cópia integral do SQLite local: ele cria apenas o conjunto-base versionado no código e não sobrescreve alterações já existentes.
+
 Os lançamentos e fórmulas financeiros do seed são somente dados de desenvolvimento e devem ser conferidos antes de uso real. O Wendell informado pelo administrador é cadastrado como despesa de referência de R$ 900 no mês de transição (R$ 800 + R$ 100 de auxílio, 80 horas), com pagamento pelo ciclo Cetrel; o contador de R$ 400 também é criado como despesa de referência. Essas despesas precisam ser vinculadas/rateadas ao ciclo na tela e criadas para cada competência futura. A regra isolada de Wendell da planilha não é importada automaticamente.
 
 Na tela **Contratos e regras**, cadastre contratos, linhas faturáveis, beneficiários e fórmulas de distribuição. Alterações comerciais devem receber a vigência correta; regras usadas em ciclos concluídos permanecem preservadas. Na tela **Fechamentos por cliente**, escolha a competência e empresa e gere os ciclos dos contratos ativos. O detalhe permite informar horas ou valores variáveis, registrar recebimentos, consultar fórmulas/bases e histórico, ajustar distribuições com justificativa, lançar pagamentos, vincular despesas e confirmar/concluir/reabrir o ciclo. A política de caixa pode ser alterada para cada empresa a partir da lista de fechamentos.
