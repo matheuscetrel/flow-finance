@@ -108,6 +108,8 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<FlowFinanceDbContext>();
     db.Database.Migrate();
+    var shouldSeedFinancialData = app.Environment.IsDevelopment() ||
+        builder.Configuration.GetValue<bool>("FinancialSeed:Enabled");
 
     if (!await db.Users.AnyAsync())
     {
@@ -135,17 +137,23 @@ using (var scope = app.Services.CreateScope())
         await db.SaveChangesAsync();
     }
 
-#if !HOSTED_PACKAGE
-    if (app.Environment.IsDevelopment() && !await db.Companies.AnyAsync())
+    if (shouldSeedFinancialData)
     {
-        db.Companies.AddRange(
+        var seedCompanies = new[]
+        {
             new Company { Name = "MB FLOW DIGITAL", TradeName = "MB FLOW", Active = true },
             new Company { Name = "BROTHERS DIGITAL", TradeName = "Brothers Digital", Active = true },
-            new Company { Name = "MB TECH INNOVATION LTDA", TradeName = "MB TECH", Active = true });
+            new Company { Name = "MB TECH INNOVATION LTDA", TradeName = "MB TECH", Active = true }
+        };
+        foreach (var seedCompany in seedCompanies)
+        {
+            if (!await db.Companies.AnyAsync(x => x.Name == seedCompany.Name))
+                db.Companies.Add(seedCompany);
+        }
         await db.SaveChangesAsync();
     }
 
-    if (app.Environment.IsDevelopment())
+    if (shouldSeedFinancialData)
     {
         var effectiveFrom = DateOnly.FromDateTime(DateTime.Today);
         var professionals = new[]
@@ -228,7 +236,7 @@ using (var scope = app.Services.CreateScope())
         await db.SaveChangesAsync();
     }
 
-    if (app.Environment.IsDevelopment())
+    if (shouldSeedFinancialData)
     {
         var transitionSetting = builder.Configuration["FinancialSeed:PerformaitTransitionCompetence"];
         if (!DateOnly.TryParseExact(
@@ -245,7 +253,6 @@ using (var scope = app.Services.CreateScope())
 
         await DevelopmentFinancialSeed.SeedAsync(db, performaitTransition, CancellationToken.None);
     }
-#endif
 }
 
 if (app.Environment.IsDevelopment())

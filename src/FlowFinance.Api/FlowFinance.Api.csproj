@@ -26,7 +26,6 @@
     <DebugType>None</DebugType>
   </PropertyGroup>
   <ItemGroup Condition="'$(HostingPackage)' == 'true'">
-    <Compile Remove="Data/DevelopmentFinancialSeed.cs" />
     <Content Update="appsettings*.json" CopyToPublishDirectory="Never" />
     <Content Update="**/*.db;**/*.db-*;**/*.http" CopyToPublishDirectory="Never" />
   </ItemGroup>
